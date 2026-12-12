@@ -2,14 +2,17 @@
 export const RULES = {
   disableResponsesLite: true,
 
+  // Raise matching gpt- windows only when the catalog confirms enough capacity.
+  contextWindowRules: {
+    enabled: true,
+    sourceWindow: 272000,
+    targetWindow: 300000,
+  },
+
   // Optional patch applied to each model. Nested objects merge; arrays replace.
   allModels: {},
 
-  models: {
-    "gpt-6.1-sol": { context_window: 500000 },
-    "gpt-6-astra": { context_window: 300000 },
-    "gpt-5.6-sol": { context_window: 300000 },
-  },
+  models: {},
 
   // Optional exact-version rules, applied after the common rules.
   // "0.162.1": { allModels: {}, models: { "model-slug": { field: value } } }

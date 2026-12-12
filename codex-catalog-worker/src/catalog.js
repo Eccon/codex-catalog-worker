@@ -179,12 +179,22 @@ export function deepMerge(original, patch) {
 
 export function patchCatalog(catalog, version, rules) {
   const versionRules = rules.versions?.[version] ?? {};
+  const rule = rules.contextWindowRules;
   const patchedModels = [];
   const result = structuredClone(catalog);
   result.models = catalog.models.map((original) => {
     let model = structuredClone(original);
     if (rules.disableResponsesLite && model.use_responses_lite === true) {
       model.use_responses_lite = false;
+    }
+    if (
+      rule?.enabled &&
+      original.slug.startsWith("gpt-") &&
+      original.context_window === rule.sourceWindow &&
+      Number.isSafeInteger(original.max_context_window) &&
+      original.max_context_window >= rule.targetWindow
+    ) {
+      model.context_window = rule.targetWindow;
     }
     model = deepMerge(model, rules.allModels ?? {});
     model = deepMerge(model, rules.models?.[original.slug] ?? {});

@@ -21,7 +21,7 @@ function request(version = "0.162.1", options = {}) {
 
 test("requested field changes preserve prompts, capabilities, unknown fields, and original input", () => {
   const input = { extra_top_level: "keep", models: [
-    model("gpt-6.1-sol", { use_responses_lite: true, future_field: { keep: 1 } }),
+    model("gpt-6.1-sol", { context_window: 500000, use_responses_lite: true, future_field: { keep: 1 } }),
     model("gpt-6-astra", { use_responses_lite: true }),
     model("gpt-5.6-sol", { use_responses_lite: false }),
     model("other", { use_responses_lite: true }),
@@ -35,12 +35,41 @@ test("requested field changes preserve prompts, capabilities, unknown fields, an
     const output = catalog.models.find((entry) => entry.slug === original.slug);
     const expected = structuredClone(original);
     if (expected.use_responses_lite === true) expected.use_responses_lite = false;
-    const context = RULES.models[original.slug]?.context_window;
-    if (context) expected.context_window = context;
+    if (["gpt-6-astra", "gpt-5.6-sol"].includes(original.slug)) expected.context_window = 300000;
     assert.deepEqual(output, expected);
   }
   assert.deepEqual(patchedModels, ["gpt-6.1-sol", "gpt-6-astra", "gpt-5.6-sol", "other"]);
   assert.equal(Object.hasOwn(catalog.models[4], "use_responses_lite"), false);
+});
+
+test("only eligible GPT models get a larger context window", () => {
+  const input = { models: [
+    model("gpt-6.3-astra"),
+    model("gpt-new", { max_context_window: 300000 }),
+    model("gpt-5.5", { max_context_window: 272000 }),
+    model("gpt-unknown", { max_context_window: undefined }),
+    model("gpt-null", { max_context_window: null }),
+    model("gpt-6-astra", { context_window: 400000 }),
+    model("gpt-6.1-sol", { context_window: 600000 }),
+    model("codex-auto-review"),
+    model("deepseek-example"),
+  ] };
+  const { catalog, patchedModels } = patchCatalog(input, "0.177.3", RULES);
+  assert.deepEqual(patchedModels, ["gpt-6.3-astra", "gpt-new"]);
+  assert.deepEqual(catalog.models.map((entry) => entry.context_window),
+    [300000, 300000, 272000, 272000, 272000, 400000, 600000, 272000, 272000]);
+});
+
+test("window adjustment can be disabled, omitted, or overridden per model", () => {
+  const input = { models: [model("gpt-new")] };
+  const disabled = { ...RULES.contextWindowRules, enabled: false };
+  for (const contextWindowRules of [disabled, undefined]) {
+    const result = patchCatalog(input, "0.177.3", { ...RULES, contextWindowRules });
+    assert.deepEqual(result.catalog, input);
+  }
+  const rules = { ...RULES, models: { "gpt-new": { context_window: 320000 } } };
+  const { catalog } = patchCatalog(input, "0.177.3", rules);
+  assert.equal(catalog.models[0].context_window, 320000);
 });
 
 test("nested objects merge, arrays replace, and explicit null remains null", () => {
@@ -65,7 +94,7 @@ test("main is the default source and does not receive request credentials", asyn
   const worker = createWorker({ fetchImpl: async function (url, options) {
     assert.equal(this, undefined);
     calls.push({ url, options });
-    return Response.json({ models: [model("gpt-6.1-sol", { use_responses_lite: true })] });
+    return Response.json({ models: [model("gpt-6.1-sol", { context_window: 500000, use_responses_lite: true })] });
   } });
   const response = await worker.fetch(request("0.162.1", {
     headers: { Authorization: "Bearer client-test-token", Cookie: "private=client-value" },

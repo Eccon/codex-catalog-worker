@@ -11,9 +11,13 @@ Worker 返回 Codex 原生格式：`{"models":[...]}`。
 | 条件 | 修改 |
 | --- | --- |
 | 任意模型的 `use_responses_lite` 为 `true` | 改为 `false` |
-| `gpt-6.1-sol` | `context_window = 500000` |
-| `gpt-6-astra` | `context_window = 300000` |
-| `gpt-5.6-sol` | `context_window = 300000` |
+| `slug` 以 `gpt-` 开头、`context_window` 等于 `272000` 且 `max_context_window` 至少为 `300000` | 将 `context_window` 调到 `300000` |
+
+在 `src/patch-rules.js` 中设置 `contextWindowRules`。
+`sourceWindow` 指定要匹配的原始窗口，`targetWindow` 指定目标窗口。
+如果目录未提供最大窗口，Worker 会跳过该模型的窗口调整。
+将 `enabled` 设为 `false` 可单独关闭窗口调整。
+Worker 先对合并后的目录执行此规则，再依次应用 `allModels`、`models` 和版本规则。
 
 其余字段保留上游原值。
 `max_context_window` 保留上游原值。
@@ -155,10 +159,10 @@ curl --get 'http://localhost:8787/backend-api/codex/models' \
   --output /tmp/codex-catalog.json
 ```
 
-检查三个模型：
+检查 GPT 模型的上下文窗口。
 
 ```bash
-jq '.models[] | select(.slug == "gpt-6.1-sol" or .slug == "gpt-6-astra" or .slug == "gpt-5.6-sol") | {slug, context_window, max_context_window, use_responses_lite}' /tmp/codex-catalog.json
+jq '.models[] | select(.slug | startswith("gpt-")) | {slug, context_window, max_context_window, use_responses_lite}' /tmp/codex-catalog.json
 ```
 
 检查剩余的 lite 模型：
