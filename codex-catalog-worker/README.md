@@ -1,6 +1,6 @@
 # Codex catalog Worker
 
-Worker 按客户端版本读取 GitHub 的 Codex 模型目录。
+仓库的默认配置从 GitHub 的 Codex 主分支读取模型目录。
 Worker 在完整目录上修改指定字段。
 Worker 读取本仓库 `catalogs/` 中的额外 JSON。
 Worker 把额外模型追加到官方目录。
@@ -37,37 +37,37 @@ Worker 返回 Codex 原生格式：`{"models":[...]}`。
 GET /backend-api/codex/models?client_version=0.162.1
 ```
 
-Worker 依次读取：
+客户端仍发送真实版本。Worker 默认读取 `openai/codex` 的 `main` 分支。
+主分支的目录更新后，无需修改客户端版本或等待新的发布标签。
+Worker 原样保留 `minimal_client_version`，不按这个字段过滤模型。
+旧客户端可能收到不支持的模型或配置。
 
-1. `https://raw.githubusercontent.com/openai/codex/refs/tags/rust-v0.162.1/codex-rs/models-manager/models.json`
-2. 第一个路径返回 404 时，读取同一 tag 的 `codex-rs/core/models.json`。
-3. 两个路径都返回 404 时，读取 `main` 的对应目录。
+Worker 按以下顺序选择首选来源。
 
-`main` 表示主分支的最新目录。
-`main` 不表示最新稳定版。
+1. 如果 `src/patch-rules.js` 的 `versionRefs` 包含客户端版本，使用对应的来源。
+2. 否则，使用 `wrangler.jsonc` 中的 `CATALOG_REF`。默认值为 `main`。
 
-稳定版通常有 `rust-vX.Y.Z` tag。
-预发布客户端只发送 `X.Y.Z`。
-因此，预发布版对应的稳定版 tag 可以尚未发布。
-自行编译的版本也可以没有对应 tag。
-旧 tag 还可以使用不同的文件路径。
+将 `CATALOG_REF` 设为 `client` 可以恢复按客户端版本选择标签的行为。
+例如，客户端 `0.162.1` 会读取 `rust-v0.162.1`。
+也可以将 `CATALOG_REF` 设为固定标签，例如 `rust-v0.177.3`。
 
-需要固定回退版本时，修改 `wrangler.jsonc`：
+每个来源先读取 `codex-rs/models-manager/models.json`。
+如果该路径返回 404，再读取 `codex-rs/core/models.json`。
+如果两个路径都返回 404，Worker 才使用回退来源。
+首选来源为 `main` 时，默认回退到客户端版本的标签。
+首选来源为标签时，默认回退到 `main`。
+`FALLBACK_REF` 可以指定其他回退来源。如果两个来源相同，Worker 不会重复请求。
 
-```json
-"FALLBACK_REF": "rust-v0.162.1"
-```
-
-需要映射预发布版时，修改 `src/patch-rules.js`：
+如果在 Cloudflare 控制台单独设置了 `FALLBACK_REF=main`，请删除该设置以启用默认回退。
+如果某个旧客户端需要固定目录，可以在 `src/patch-rules.js` 设置单独的映射。
 
 ```js
 versionRefs: {
-  "0.163.0": "rust-v0.163.0-alpha.1"
+  "0.162.1": "rust-v0.162.1"
 }
 ```
 
-映射示例必须替换为真实存在的 tag。
-同一 `X.Y.Z` 的多个预发布版无法仅通过 `client_version` 区分。
+预发布客户端只发送 `X.Y.Z`。同一版本号的多个预发布版无法仅通过 `client_version` 区分。
 
 GitHub 的临时错误返回 502。
 Worker 只对 404 执行来源回退。
@@ -249,7 +249,10 @@ Codex 没有独立的 catalog token 配置项。
 
 ## 缓存和诊断
 
-Worker 使用 Cloudflare `fetch` 缓存 GitHub 原始响应。
+Worker 使用 `fetch` 的 `cf.cacheTtlByStatus` 设置 Cloudflare 边缘缓存时间。
+缓存对象是 GitHub 返回的原始响应。读取同一个 `main` 目录的不同客户端版本可以复用缓存。
+Worker 每次都重新合并模型，最终响应带有 `Cache-Control: private, no-store`。
+TTL 到期后，后续请求才会触发刷新。Codex 本地缓存也会影响模型显示时间。
 tag 响应默认缓存 24 小时。
 `main` 响应默认缓存 5 分钟。
 额外目录清单默认缓存 5 分钟。
@@ -281,10 +284,7 @@ Cloudflare 的缓存效果必须在部署后验证。
 Worker 记录版本、来源和修改过的模型。
 Worker 不记录 Authorization 或 Cookie。
 
-`main` 回退不能保证旧客户端兼容。
-Worker 保留上游未知字段，但不重写各版本的协议。
-优先使用对应 tag。
-需要稳定行为时，固定回退 tag 或配置版本映射。
+Worker 保留上游未知字段。客户端版本仍用于选择字段覆盖规则。
 
 ## 验证范围
 

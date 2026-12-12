@@ -7,7 +7,7 @@
   "preview_urls": false,
   "vars": {
     "CATALOG_PATH": "/backend-api/codex/models",
-    "FALLBACK_REF": "main",
+    "CATALOG_REF": "main",
     "TAG_CACHE_TTL": "86400",
     "MAIN_CACHE_TTL": "300",
     "EXTRA_CATALOG_REPOSITORY": "Eccon/codex-catalog-worker",

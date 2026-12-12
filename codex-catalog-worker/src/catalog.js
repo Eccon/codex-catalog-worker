@@ -142,21 +142,23 @@ export async function loadCatalog(version, env, rules, fetchImpl = fetch, signal
   if (!signal) {
     return withCatalogBudget((budgetSignal) => loadCatalog(version, env, rules, fetchImpl, budgetSignal));
   }
-  const selectedRef = validateRef(rules.versionRefs?.[version] ?? `rust-v${version}`);
-  const fallbackRef = validateRef(env.FALLBACK_REF ?? "main");
+  const clientRef = `rust-v${version}`;
+  const defaultRef = env.CATALOG_REF === "client" ? clientRef : (env.CATALOG_REF ?? "main");
+  const selectedRef = validateRef(rules.versionRefs?.[version] ?? defaultRef);
+  const fallbackRef = validateRef(env.FALLBACK_REF ?? (selectedRef === "main" ? clientRef : "main"));
   const options = {
     fetchImpl,
     tagTtl: ttl(env.TAG_CACHE_TTL, 86400),
     mainTtl: ttl(env.MAIN_CACHE_TTL, 300),
     signal,
   };
-  const exact = await fetchAtRef(selectedRef, options);
-  if (exact) return { ...exact, fallback: false };
+  const primary = await fetchAtRef(selectedRef, options);
+  if (primary) return { ...primary, fallback: false };
   if (fallbackRef !== selectedRef) {
     const fallback = await fetchAtRef(fallbackRef, options);
     if (fallback) return { ...fallback, fallback: true };
   }
-  throw new CatalogError(502, "catalog_not_found", "Neither the requested release nor the fallback contains a catalog.");
+  throw new CatalogError(502, "catalog_not_found", "No catalog found at the selected or fallback ref.");
 }
 
 function isObject(value) {

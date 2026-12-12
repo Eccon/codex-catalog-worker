@@ -15,7 +15,7 @@ export const RULES = {
   // "0.162.1": { allModels: {}, models: { "model-slug": { field: value } } }
   versions: {},
 
-  // Optional mapping for a client version with no matching stable release tag.
+  // Optional per-client source override. Takes precedence over CATALOG_REF.
   // "0.163.0": "rust-v0.163.0-alpha.1"
   versionRefs: {},
 };

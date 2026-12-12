@@ -60,7 +60,7 @@ test("version-specific rules apply last without adding missing models", () => {
   assert.equal(catalog.models[0].max_context_window, 872000);
 });
 
-test("an exact tag loads the current path and does not leak request credentials", async () => {
+test("main is the default source and does not receive request credentials", async () => {
   const calls = [];
   const worker = createWorker({ fetchImpl: async function (url, options) {
     assert.equal(this, undefined);
@@ -72,11 +72,13 @@ test("an exact tag loads the current path and does not leak request credentials"
   }));
   assert.equal(response.status, 200);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://raw.githubusercontent.com/openai/codex/refs/tags/rust-v0.162.1/codex-rs/models-manager/models.json");
+  assert.equal(calls[0].url, "https://raw.githubusercontent.com/openai/codex/refs/heads/main/codex-rs/models-manager/models.json");
   assert.equal(calls[0].options.headers.Authorization, undefined);
   assert.equal(calls[0].options.headers.Cookie, undefined);
   assert.equal(calls[0].options.redirect, "manual");
-  assert.equal(calls[0].options.cf.cacheTtlByStatus["200-299"], 86400);
+  assert.equal(calls[0].options.cf.cacheTtlByStatus["200-299"], 300);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("x-catalog-source-ref"), "main");
   assert.equal(response.headers.get("x-catalog-fallback"), "false");
   assert.match(response.headers.get("etag"), /^"[a-f0-9]{64}"$/);
   const body = await response.json();
@@ -91,7 +93,7 @@ test("old releases use core/models.json before falling back to main", async () =
     if (url.endsWith("models-manager/models.json")) return new Response(null, { status: 404 });
     return Response.json({ models: [model("legacy-model")] });
   } });
-  const response = await worker.fetch(request("0.100.0"));
+  const response = await worker.fetch(request("0.100.0"), { CATALOG_REF: "client" });
   assert.equal(response.status, 200);
   assert.equal(calls.length, 2);
   assert.ok(calls[1].includes("refs/tags/rust-v0.100.0/codex-rs/core/models.json"));
@@ -106,7 +108,7 @@ test("missing release paths fall back to main and identify the source", async ()
     if (url.includes("/refs/tags/")) return new Response(null, { status: 404 });
     return Response.json({ models: [model("gpt-6-astra")] });
   } });
-  const response = await worker.fetch(request("0.999.0"));
+  const response = await worker.fetch(request("0.999.0"), { CATALOG_REF: "client" });
   assert.equal(response.status, 200);
   assert.equal(calls.length, 3);
   assert.equal(response.headers.get("x-catalog-source-ref"), "main");
@@ -115,22 +117,22 @@ test("missing release paths fall back to main and identify the source", async ()
   assert.equal((await response.json()).models[0].context_window, 300000);
 });
 
-test("an explicitly mapped prerelease ref overrides the stable tag", async () => {
+test("an explicitly mapped prerelease ref overrides a pinned tag", async () => {
   const calls = [];
   const worker = createWorker({
     rules: { ...RULES, versionRefs: { "0.163.0": "rust-v0.163.0-alpha.1" } },
     fetchImpl: async (url) => { calls.push(url); return Response.json({ models: [model("other")] }); },
   });
-  const response = await worker.fetch(request("0.163.0"));
+  const response = await worker.fetch(request("0.163.0"), { CATALOG_REF: "rust-v0.163.0" });
   assert.equal(response.status, 200);
   assert.ok(calls[0].includes("rust-v0.163.0-alpha.1/"));
 });
 
-test("a fixed fallback tag can replace main", async () => {
+test("a fixed fallback tag can replace the client tag when main is missing", async () => {
   const calls = [];
   const worker = createWorker({ fetchImpl: async (url) => {
     calls.push(url);
-    return url.includes("rust-v0.999.0")
+    return url.includes("/heads/main/")
       ? new Response(null, { status: 404 }) : Response.json({ models: [model("other")] });
   } });
   const response = await worker.fetch(request("0.999.0"), { FALLBACK_REF: "rust-v0.162.1" });
@@ -139,7 +141,7 @@ test("a fixed fallback tag can replace main", async () => {
   assert.equal(calls.length, 3);
 });
 
-test("transient errors and malformed successful responses do not silently select main", async () => {
+test("transient errors and malformed successful responses do not trigger fallback", async () => {
   for (const upstream of [new Response(null, { status: 503 }), new Response("not json"), Response.json({ data: [] })]) {
     const calls = [];
     const worker = createWorker({ fetchImpl: async (url) => { calls.push(url); return upstream; } });
@@ -180,4 +182,54 @@ test("oversized catalogs fail before returning an incompatible response", async 
   const response = await worker.fetch(request());
   assert.equal(response.status, 502);
   assert.equal((await response.json()).error.code, "catalog_too_large");
+});
+
+test("main can supply new models while preserving the client version and its patches", async () => {
+  const calls = [];
+  const worker = createWorker({
+    rules: { ...RULES, versions: { "0.177.1": { allModels: { context_window: 123456 } } } },
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      const slug = url.includes("/heads/main/") ? "new-model" : "old-model";
+      return Response.json({ models: [model(slug, { minimal_client_version: "0.178.0" })] });
+    },
+  });
+  const response = await worker.fetch(request("0.177.1"), { CATALOG_REF: "main", MAIN_CACHE_TTL: "60" });
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.cf.cacheTtlByStatus["200-299"], 60);
+  assert.equal(response.headers.get("x-catalog-client-version"), "0.177.1");
+  assert.equal(response.headers.get("x-catalog-source-ref"), "main");
+  assert.equal(response.headers.get("x-catalog-fallback"), "false");
+  const { models } = await response.json();
+  assert.equal(models[0].slug, "new-model");
+  assert.equal(models[0].minimal_client_version, "0.178.0");
+  assert.equal(models[0].context_window, 123456);
+});
+
+test("a missing main catalog falls back to the actual client tag", async () => {
+  const calls = [];
+  const worker = createWorker({ fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    if (url.includes("/heads/main/")) return new Response(null, { status: 404 });
+    return Response.json({ models: [model("original")] });
+  } });
+  const response = await worker.fetch(request("0.177.1"));
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[1].url.endsWith("/heads/main/codex-rs/core/models.json"));
+  assert.ok(calls[2].url.endsWith("/tags/rust-v0.177.1/codex-rs/models-manager/models.json"));
+  assert.equal(calls[2].options.cf.cacheTtlByStatus["200-299"], 86400);
+  assert.equal(response.headers.get("x-catalog-source-ref"), "rust-v0.177.1");
+  assert.equal(response.headers.get("x-catalog-fallback"), "true");
+});
+
+test("a client mapping takes precedence over the configured main branch", async () => {
+  const worker = createWorker({
+    rules: { ...RULES, versionRefs: { "0.177.1": "rust-v0.177.3" } },
+    fetchImpl: async () => Response.json({ models: [model("pinned")] }),
+  });
+  const response = await worker.fetch(request("0.177.1"), { CATALOG_REF: "main" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-catalog-source-ref"), "rust-v0.177.3");
 });
