@@ -17,13 +17,19 @@ export class CatalogError extends Error {
   }
 }
 
-export function parseClientVersion(searchParams) {
+export function getClientVersion(searchParams) {
   const values = searchParams.getAll("client_version");
-  if (values.length !== 1 || values[0].length > 64 || !VERSION_PATTERN.test(values[0])) {
-    throw new CatalogError(400, "invalid_client_version", "Provide exactly one client_version in X.Y.Z format.");
-  }
+  if (values.length !== 1 || values[0].length > 64 || !VERSION_PATTERN.test(values[0])) return null;
   // Codex sends a whole version without its prerelease/build suffix.
   return values[0].match(/^\d+\.\d+\.\d+/)[0];
+}
+
+export function parseClientVersion(searchParams) {
+  const version = getClientVersion(searchParams);
+  if (!version) {
+    throw new CatalogError(400, "invalid_client_version", "Provide exactly one client_version in X.Y.Z format.");
+  }
+  return version;
 }
 
 function validateRef(ref) {

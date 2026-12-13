@@ -2,9 +2,20 @@
 
 仓库的默认配置从 GitHub 的 Codex 主分支读取模型目录。
 Worker 在完整目录上修改指定字段。
-Worker 读取本仓库 `catalogs/` 中的额外 JSON。
-Worker 把额外模型追加到官方目录。
-Worker 返回 Codex 原生格式：`{"models":[...]}`。
+两个目录接口都返回 Codex 原生格式 `{"models":[...]}`。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /backend-api/codex/models` | 合并官方目录和本仓库 `catalogs/` 中的模型 |
+| 识别为 Codex 的 `GET /v1/models` | 只返回官方目录，跳过额外目录的所有请求 |
+| 其他 `/v1/models*` 请求 | 将原请求交给网关，直接返回网关的响应 |
+
+Worker 只在路径精确匹配 `/v1/models`、方法为 GET、存在唯一合法的
+`client_version` 且 `originator` 或 `User-Agent` 以 Codex 标识开头时返回官方目录。
+例如 `codex_cli_rs`、`Codex Desktop` 和 `codex_vscode` 均匹配，忽略大小写。
+这些标识仅用于分流。两个目录接口都遵守 `CATALOG_BEARER_TOKEN` 设置。
+普通请求由网关鉴权，保留原请求头、查询参数和请求体。
+版本缺失、重复或无效时，`/v1/models` 回源，原目录接口仍返回 400。
 
 ## 当前覆盖规则
 
@@ -22,7 +33,7 @@ Worker 先对合并后的目录执行此规则，再依次应用 `allModels`、`
 其余字段保留上游原值。
 `max_context_window` 保留上游原值。
 字段覆盖规则不会新增模型。
-额外 JSON 中的模型会追加到目录。
+只有原目录接口会追加额外模型。
 
 在 `src/patch-rules.js` 编辑规则。
 对象递归合并。
@@ -199,13 +210,18 @@ npm run deploy
   {
     "pattern": "https://gateway.example.com/backend-api/codex/models*",
     "zone_name": "example.com"
+  },
+  {
+    "pattern": "https://gateway.example.com/v1/models*",
+    "zone_name": "example.com"
   }
 ]
 ```
 
 末尾 `*` 用于匹配查询参数。
-Worker 内部仍检查精确路径 `/backend-api/codex/models`。
-这个 route 不匹配 `/v1/responses`。
+`/v1/models*` 必须部署在有网关源站的 Workers Route 上。
+模型详情、OPTIONS 等请求自动回源，无需开启 `PASSTHROUGH_OTHER_PATHS`。
+这两条路由均不匹配 `/v1/responses`。
 
 需要把同一路由范围内的其他路径交回源站时，设置：
 
@@ -231,7 +247,8 @@ env_key = "CUSTOM_API_KEY"
 wire_api = "responses"
 ```
 
-拦截网关域名时，`model_catalog_url` 可以使用网关域名。
+需要只读取官方模型时，将上例的 `model_catalog_url` 改为 `https://gateway.example.com/v1/models`。
+正常命中时，响应头 `X-Catalog-Extras-Status` 为 `disabled`，`X-Catalog-Extra-Models` 为 `0`。
 这里的 `model_catalog_url` 是完整 URL。
 Codex 自动附加 `client_version`。
 不得同时配置 `model_catalog_json`。

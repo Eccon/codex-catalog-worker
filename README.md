@@ -15,7 +15,9 @@ codex-catalog-worker/
 
 日常维护只需修改 `catalogs/` 中的 JSON。
 Worker 读取该目录和子目录中的全部 `.json` 文件。
-Worker 把模型追加到官方目录后返回完整 catalog。
+Worker 在 `/backend-api/codex/models` 返回合并后的完整 catalog。
+`/v1/models` 为识别出的 Codex 请求提供只含官方模型的目录，其余请求直接回源。
+两个目录共用上下文窗口和 Responses Lite 修改规则。
 
 额外模型配置说明见 [catalogs/README.md](catalogs/README.md)。
 字段模板见 [examples/model.catalog.json](examples/model.catalog.json)。
